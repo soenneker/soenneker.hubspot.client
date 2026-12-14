@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Threading;
@@ -18,6 +19,7 @@ public sealed class HubSpotClientUtil : IHubSpotClientUtil
 {
     private readonly IHttpClientCache _httpClientCache;
     private readonly IConfiguration _configuration;
+    private readonly ConditionalWeakTable<string, string> _lookups = new();
     private readonly ConcurrentDictionary<string, byte> _clientIds = new();
     private readonly string _cachePrefix = $"{nameof(HubSpotClientUtil)}:{Guid.NewGuid():N}";
 
@@ -38,8 +40,12 @@ public sealed class HubSpotClientUtil : IHubSpotClientUtil
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(accessToken);
 
-        string clientId = GetClientId(accessToken);
-        _clientIds.TryAdd(clientId, 0);
+        string clientId = _lookups.GetOrAdd(accessToken, static (key, provider) =>
+        {
+            string id = $"{provider._cachePrefix}:{XxHash3Util.Hash(key)}";
+            provider._clientIds.TryAdd(id, 0);
+            return id;
+        }, this);
 
         return _httpClientCache.Get(clientId, accessToken, static token => new HttpClientOptions
         {
@@ -65,10 +71,5 @@ public sealed class HubSpotClientUtil : IHubSpotClientUtil
         {
             await _httpClientCache.Remove(clientId);
         }
-    }
-
-    private string GetClientId(string accessToken)
-    {
-        return $"{_cachePrefix}:{XxHash3Util.Hash(accessToken)}";
     }
 }
