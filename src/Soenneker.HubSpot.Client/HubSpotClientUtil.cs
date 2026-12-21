@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Collections.Generic;
 using System.Net.Http;
@@ -20,8 +19,14 @@ public sealed class HubSpotClientUtil : IHubSpotClientUtil
     private readonly IHttpClientCache _httpClientCache;
     private readonly IConfiguration _configuration;
     private readonly ConditionalWeakTable<string, string> _lookups = new();
-    private readonly ConcurrentDictionary<string, byte> _clientIds = new();
-    private readonly string _cachePrefix = $"{nameof(HubSpotClientUtil)}:{Guid.NewGuid():N}";
+    private readonly HashSet<string> _clientIds = new(StringComparer.Ordinal);
+    private static readonly string _prefix = nameof(HubSpotClientUtil) + ":" + System.Security.Cryptography.RandomNumberGenerator.GetHexString(16, lowercase: true);
+    private static long _nextId;
+    private readonly string _cachePrefix = string.Create(_prefix.Length + 16, Interlocked.Increment(ref _nextId), static (buffer, id) =>
+    {
+        _prefix.AsSpan().CopyTo(buffer);
+        id.TryFormat(buffer[_prefix.Length..], out _, "x16");
+    });
 
     private static readonly Uri _prodBaseUrl = new("https://api.hubapi.com/");
 
@@ -43,7 +48,8 @@ public sealed class HubSpotClientUtil : IHubSpotClientUtil
         string clientId = _lookups.GetOrAdd(accessToken, static (key, provider) =>
         {
             string id = $"{provider._cachePrefix}:{XxHash3Util.Hash(key)}";
-            provider._clientIds.TryAdd(id, 0);
+            lock (provider._clientIds)
+                provider._clientIds.Add(id);
             return id;
         }, this);
 
@@ -52,14 +58,27 @@ public sealed class HubSpotClientUtil : IHubSpotClientUtil
             BaseAddress = _prodBaseUrl,
             DefaultRequestHeaders = new Dictionary<string, string>
             {
-                {"Authorization", $"Bearer {token}"},
+                {"Authorization", "Bearer " + token},
             }
         }, cancellationToken);
     }
 
+    private string[] SnapshotClientIds()
+    {
+        lock (_clientIds)
+        {
+            if (_clientIds.Count == 0)
+                return [];
+
+            var ids = new string[_clientIds.Count];
+            _clientIds.CopyTo(ids);
+            return ids;
+        }
+    }
+
     public void Dispose()
     {
-        foreach (string clientId in _clientIds.Keys)
+        foreach (string clientId in SnapshotClientIds())
         {
             _httpClientCache.RemoveSync(clientId);
         }
@@ -67,7 +86,7 @@ public sealed class HubSpotClientUtil : IHubSpotClientUtil
 
     public async ValueTask DisposeAsync()
     {
-        foreach (string clientId in _clientIds.Keys)
+        foreach (string clientId in SnapshotClientIds())
         {
             await _httpClientCache.Remove(clientId);
         }
