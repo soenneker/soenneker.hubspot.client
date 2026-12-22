@@ -20,13 +20,7 @@ public sealed class HubSpotClientUtil : IHubSpotClientUtil
     private readonly IConfiguration _configuration;
     private readonly ConditionalWeakTable<string, string> _lookups = new();
     private readonly HashSet<string> _clientIds = new(StringComparer.Ordinal);
-    private static readonly string _prefix = nameof(HubSpotClientUtil) + ":" + System.Security.Cryptography.RandomNumberGenerator.GetHexString(16, lowercase: true);
-    private static long _nextId;
-    private readonly string _cachePrefix = string.Create(_prefix.Length + 16, Interlocked.Increment(ref _nextId), static (buffer, id) =>
-    {
-        _prefix.AsSpan().CopyTo(buffer);
-        id.TryFormat(buffer[_prefix.Length..], out _, "x16");
-    });
+    private readonly string _cachePrefix = $"{nameof(HubSpotClientUtil)}:{Guid.NewGuid():N}";
 
     private static readonly Uri _prodBaseUrl = new("https://api.hubapi.com/");
 
